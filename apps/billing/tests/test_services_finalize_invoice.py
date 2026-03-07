@@ -82,6 +82,14 @@ class TestFinalizeInvoice:
         with pytest.raises(FinalizationError):
             finalize_invoice(invoice_id=draft_invoice.pk)
 
+    def test_finalize_twice_does_not_change_number(self, draft_invoice):
+        result = finalize_invoice(invoice_id=draft_invoice.pk)
+        original_number = result.invoice_number
+        with pytest.raises(FinalizationError):
+            finalize_invoice(invoice_id=draft_invoice.pk)
+        draft_invoice.refresh_from_db()
+        assert draft_invoice.invoice_number == original_number
+
     def test_invoice_number_sequential(self, billing_account, storage_hotel, standard_price):
         for day_offset in range(3):
             d = date(2026, 1, 1 + day_offset)
