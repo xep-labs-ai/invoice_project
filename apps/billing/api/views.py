@@ -1,4 +1,5 @@
-from rest_framework import viewsets
+from rest_framework import status, viewsets
+from rest_framework.response import Response
 
 from apps.billing.api.serializers import (
     BillingAccountSerializer,
@@ -12,6 +13,7 @@ from apps.billing.models import (
     ResourcePrice,
     StorageHotel,
 )
+from apps.billing.services.pricing import OverlappingPriceError, validate_no_overlapping_prices
 
 
 class BillingAccountViewSet(viewsets.ModelViewSet):
@@ -40,5 +42,23 @@ class ResourcePriceViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         return ResourcePrice.objects.filter(price_list_id=self.kwargs["price_list_pk"])
 
-    def perform_create(self, serializer):
-        serializer.save(price_list_id=self.kwargs["price_list_pk"])
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        price_list_pk = self.kwargs["price_list_pk"]
+        try:
+            validate_no_overlapping_prices(
+                price_list_id=price_list_pk,
+                resource_type=serializer.validated_data["resource_type"],
+                effective_from=serializer.validated_data["effective_from"],
+                effective_to=serializer.validated_data.get("effective_to"),
+            )
+        except OverlappingPriceError as e:
+            return Response(
+                {"code": "overlapping_price", "message": str(e)},
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        serializer.save(price_list_id=price_list_pk)
+        return Response(serializer.data, status=status.HTTP_201_CREATED)

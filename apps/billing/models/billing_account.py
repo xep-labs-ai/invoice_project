@@ -14,6 +14,7 @@ class BillingAccount(TimestampedModel):
 
     class Meta:
         db_table = "billing_account"
+        ordering = ["id"]
 
     def __str__(self):
         return self.name
