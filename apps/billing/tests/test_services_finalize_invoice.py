@@ -131,6 +131,27 @@ class TestFinalizeInvoice:
         assert line_before.total_cost_nok == line_after.total_cost_nok
         assert costs_before == costs_after
 
+    def test_finalize_snapshots_billing_account(self, draft_invoice, billing_account, price_list):
+        result = finalize_invoice(invoice_id=draft_invoice.pk)
+        snap = result.metadata["billing_account_snapshot"]
+        assert snap["name"] == "Test Account"
+        assert snap["org_identifier"] == "TEST-001"
+        assert snap["price_list_id"] == price_list.pk
+        assert snap["price_list_name"] == "Standard"
+
+    def test_snapshot_survives_billing_account_rename(self, draft_invoice, billing_account):
+        result = finalize_invoice(invoice_id=draft_invoice.pk)
+        original_name = result.metadata["billing_account_snapshot"]["name"]
+
+        billing_account.name = "Renamed Account"
+        billing_account.save()
+
+        result.refresh_from_db()
+        assert result.metadata["billing_account_snapshot"]["name"] == original_name
+
+    def test_draft_has_no_billing_account_snapshot(self, draft_invoice):
+        assert "billing_account_snapshot" not in draft_invoice.metadata
+
 
 class TestRecalculateInvoice:
     def test_recalculate_draft(self, draft_invoice, storage_hotel):

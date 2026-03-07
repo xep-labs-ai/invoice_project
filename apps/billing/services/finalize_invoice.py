@@ -29,9 +29,25 @@ def _next_invoice_number(year: int) -> str:
     return f"INV-{year}-{seq:06d}"
 
 
+def _snapshot_billing_account(invoice: Invoice) -> dict:
+    account = invoice.billing_account
+    return {
+        "id": account.pk,
+        "name": account.name,
+        "org_identifier": account.org_identifier,
+        "price_list_id": account.price_list_id,
+        "price_list_name": account.price_list.name,
+    }
+
+
 def finalize_invoice(*, invoice_id: int) -> Invoice:
     with transaction.atomic():
-        invoice = Invoice.objects.select_for_update().get(pk=invoice_id)
+        invoice = (
+            Invoice.objects
+            .select_for_update()
+            .select_related("billing_account__price_list")
+            .get(pk=invoice_id)
+        )
 
         if invoice.status != Invoice.InvoiceStatus.DRAFT:
             raise FinalizationError("Only draft invoices can be finalized.")
@@ -39,6 +55,7 @@ def finalize_invoice(*, invoice_id: int) -> Invoice:
         now = timezone.now()
         invoice_number = _next_invoice_number(now.year)
 
+        invoice.metadata["billing_account_snapshot"] = _snapshot_billing_account(invoice)
         invoice.status = Invoice.InvoiceStatus.FINALIZED
         invoice.finalized_at = now
         invoice.invoice_number = invoice_number
