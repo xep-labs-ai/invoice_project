@@ -112,6 +112,7 @@ class InvoiceSerializer(serializers.ModelSerializer):
             "billing_account",
             "period_start",
             "period_end",
+            "total",
             "currency",
             "status",
             "finalized_at",

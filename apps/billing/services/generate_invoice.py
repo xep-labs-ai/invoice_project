@@ -1,7 +1,7 @@
 import logging
 from collections import defaultdict
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import transaction
 
@@ -17,6 +17,8 @@ from apps.billing.models import (
 from apps.billing.utils import convert_to_tb, days_in_year
 
 logger = logging.getLogger(__name__)
+
+TWO_PLACES = Decimal("0.01")
 
 
 class InvoiceGenerationError(Exception):
@@ -53,35 +55,27 @@ def _is_billable_on_day(resource: StorageHotel, day: date) -> bool:
     return True
 
 
-def _resolve_price(price_list_id: int, resource_type: str, day: date) -> ResourcePrice:
-    try:
-        return ResourcePrice.objects.get(
+def _build_price_index(price_list_id: int, resource_type: str):
+    """Prefetch all prices for a price list + resource type, sorted by effective_from.
+
+    Returns a list of ResourcePrice objects sorted by effective_from descending,
+    used for in-memory day resolution.
+    """
+    return list(
+        ResourcePrice.objects.filter(
             price_list_id=price_list_id,
             resource_type=resource_type,
-            effective_from__lte=day,
-            effective_to__gte=day,
-        )
-    except ResourcePrice.DoesNotExist:
-        # Try open-ended price
-        try:
-            return ResourcePrice.objects.get(
-                price_list_id=price_list_id,
-                resource_type=resource_type,
-                effective_from__lte=day,
-                effective_to__isnull=True,
-            )
-        except ResourcePrice.DoesNotExist:
-            raise MissingPriceError(
-                f"No price found for {resource_type} on {day} in price_list {price_list_id}"
-            )
-        except ResourcePrice.MultipleObjectsReturned:
-            raise MissingPriceError(
-                f"Multiple open-ended prices for {resource_type} on {day} in price_list {price_list_id}"
-            )
-    except ResourcePrice.MultipleObjectsReturned:
-        raise MissingPriceError(
-            f"Overlapping prices for {resource_type} on {day} in price_list {price_list_id}"
-        )
+        ).order_by("-effective_from")
+    )
+
+
+def _resolve_price_from_index(prices: list, day: date) -> ResourcePrice:
+    """Resolve effective price for a given day from a prefetched list."""
+    for price in prices:
+        if price.effective_from <= day:
+            if price.effective_to is None or day <= price.effective_to:
+                return price
+    raise MissingPriceError(f"No price found for day {day}")
 
 
 def _build_quota_map(resources, period_start, period_end):
@@ -124,6 +118,9 @@ def generate_invoice(
     force: bool = False,
     autofill_missing_days: bool = False,
 ) -> Invoice:
+    if period_start > period_end:
+        raise InvoiceGenerationError("period_start must be <= period_end")
+
     billing_account = BillingAccount.objects.select_related("price_list").get(pk=billing_account_id)
     resources = list(_get_billable_resources(billing_account))
 
@@ -170,12 +167,12 @@ def generate_invoice(
     if autofill_missing_days:
         metadata["autofill_used"] = True
 
-    # Price cache: (price_list_id, resource_type, day) -> ResourcePrice
-    price_cache = {}
+    # Prefetch all prices for this price list + resource type (single query)
+    resource_type = ResourcePrice.ResourceType.STORAGE_HOTEL_QUOTA
+    price_index = _build_price_index(billing_account.price_list_id, resource_type)
 
     # Compute daily costs
     daily_rows = []
-    resource_type = ResourcePrice.ResourceType.STORAGE_HOTEL_QUOTA
 
     for resource in resources:
         for day in _date_range(period_start, period_end):
@@ -189,19 +186,13 @@ def generate_invoice(
             quota_raw = resolved_quotas[key]
             quota_tb = convert_to_tb(quota_raw, resource.quota_unit)
 
-            # Resolve price (with caching)
-            price_key = (billing_account.price_list_id, resource_type, day)
-            if price_key not in price_cache:
-                price_cache[price_key] = _resolve_price(
-                    billing_account.price_list_id, resource_type, day
-                )
-            price = price_cache[price_key]
+            price = _resolve_price_from_index(price_index, day)
 
             # Discount evaluation
             discount_applied = quota_tb >= price.discount_threshold_tb
             price_used = price.discount_price_nok_per_tb_year if discount_applied else price.price_nok_per_tb_year
 
-            # Daily cost
+            # Daily cost (full precision)
             daily_cost = quota_tb * price_used / Decimal(str(days_in_year(day)))
 
             daily_rows.append({
@@ -216,10 +207,25 @@ def generate_invoice(
             })
 
     with transaction.atomic():
+        # Aggregate into lines (sum at full precision, then round to 2 decimals)
+        line_data = defaultdict(lambda: {"total_quota_days_tb": Decimal("0"), "total_cost_nok": Decimal("0")})
+        for row in daily_rows:
+            line_key = (row["resource_id"], row["resource_type"])
+            line_data[line_key]["total_quota_days_tb"] += row["quota_tb"]
+            line_data[line_key]["total_cost_nok"] += row["daily_cost_nok"]
+
+        # Round line totals to 2 decimal places
+        for totals in line_data.values():
+            totals["total_cost_nok"] = totals["total_cost_nok"].quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
+
+        # Compute invoice total (sum of rounded line totals)
+        invoice_total = sum(t["total_cost_nok"] for t in line_data.values()) if line_data else Decimal("0.00")
+
         invoice = Invoice.objects.create(
             billing_account=billing_account,
             period_start=period_start,
             period_end=period_end,
+            total=invoice_total,
             status=Invoice.InvoiceStatus.DRAFT,
             metadata=metadata,
         )
@@ -228,13 +234,6 @@ def generate_invoice(
             InvoiceDailyCost(invoice=invoice, **row)
             for row in daily_rows
         ])
-
-        # Aggregate into lines
-        line_data = defaultdict(lambda: {"total_quota_days_tb": Decimal("0"), "total_cost_nok": Decimal("0")})
-        for row in daily_rows:
-            line_key = (row["resource_id"], row["resource_type"])
-            line_data[line_key]["total_quota_days_tb"] += row["quota_tb"]
-            line_data[line_key]["total_cost_nok"] += row["daily_cost_nok"]
 
         lines = []
         for (res_id, res_type), totals in line_data.items():

@@ -145,11 +145,13 @@ class TestGenerateInvoiceBasic:
         assert d2.discount_applied is True
         assert d3.discount_applied is True
 
-        expected_total = _db_round(
-            _db_round(Decimal("9") * Decimal("500") / Decimal("365"))
-            + _db_round(Decimal("10") * Decimal("400") / Decimal("365"))
-            + _db_round(Decimal("10") * Decimal("400") / Decimal("365"))
+        # Line totals are now rounded to 2 decimal places
+        full_precision_total = (
+            Decimal("9") * Decimal("500") / Decimal("365")
+            + Decimal("10") * Decimal("400") / Decimal("365")
+            + Decimal("10") * Decimal("400") / Decimal("365")
         )
+        expected_total = full_precision_total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         line = InvoiceLine.objects.get(invoice=invoice)
         assert line.total_cost_nok == expected_total
 
