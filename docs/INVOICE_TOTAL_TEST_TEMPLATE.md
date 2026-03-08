@@ -135,6 +135,103 @@ This test should be **the confidence anchor** — if it passes with a hand-verif
 
 ---
 
+## Failure Test Categories
+
+These tests verify that invoice generation **rejects invalid input** and **fails fast** with the correct error type. No invoice, lines, or daily costs should be persisted when generation fails.
+
+Every resource type must include failure tests for all categories below.
+
+### Category F1: Input Validation
+
+**Purpose**: Reject obviously invalid generation requests before any billing logic runs.
+
+Scenarios:
+
+| ID   | Scenario                            | Expected Error             | Why it matters                                       |
+|------|-------------------------------------|----------------------------|------------------------------------------------------|
+| F1-1 | `period_start > period_end`         | `InvoiceGenerationError`   | Prevents nonsensical date ranges                     |
+| F1-2 | No billable resources on account    | `InvoiceGenerationError`   | Account exists but has no ACTIVE resources            |
+| F1-3 | All resources are RETIRED           | `InvoiceGenerationError`   | Same as F1-2 — no ACTIVE resources pass the filter   |
+| F1-4 | All resources are UNASSIGNED        | `InvoiceGenerationError`   | No `billing_account` set on any resource             |
+
+### Category F2: Missing Price
+
+**Purpose**: Verify that missing or incomplete pricing fails generation cleanly instead of producing wrong totals.
+
+Scenarios:
+
+| ID   | Scenario                                                        | Expected Error       | Detail                                                                 |
+|------|-----------------------------------------------------------------|----------------------|------------------------------------------------------------------------|
+| F2-1 | No price row exists at all for the resource type                | `MissingPriceError`  | Price list is empty for this resource type                             |
+| F2-2 | Price exists but does not cover a day in the billing period     | `MissingPriceError`  | e.g., price effective Jan 1–15, billing period Jan 1–31               |
+| F2-3 | Gap between two price periods                                   | `MissingPriceError`  | P1 ends Jan 15, P2 starts Jan 17 — Jan 16 has no price               |
+| F2-4 | Price starts after the billing period                           | `MissingPriceError`  | e.g., price effective from Feb 1, billing period is January           |
+| F2-5 | Price ended before the billing period                           | `MissingPriceError`  | e.g., price effective_to Dec 31, billing period starts Jan 1          |
+
+Important: generation must fail on the **first day** without a price — it must not produce a partial invoice.
+
+### Category F3: Missing Quota Data
+
+**Purpose**: Verify that missing daily quota snapshots fail generation in default mode, and that autofill fails correctly when no prior data exists.
+
+Scenarios:
+
+| ID   | Scenario                                                        | Flags                            | Expected Error           | Detail                                                                  |
+|------|-----------------------------------------------------------------|----------------------------------|--------------------------|-------------------------------------------------------------------------|
+| F3-1 | One missing day in the billing period                           | default (no flags)               | `MissingQuotaDaysError`  | Day 2 of 3 is missing                                                   |
+| F3-2 | All days missing for a resource                                 | default                          | `MissingQuotaDaysError`  | Resource exists but has zero quota snapshots                            |
+| F3-3 | Autofill enabled, no prior quota exists                         | `autofill_missing_days=True`     | `MissingQuotaDaysError`  | No snapshot before period_start and none within period                  |
+| F3-4 | Autofill enabled, no prior quota, multiple resources            | `autofill_missing_days=True`     | `MissingQuotaDaysError`  | Resource A has prior quota (OK), Resource B has none (fails whole invoice) |
+| F3-5 | Multiple resources, one has missing days                        | default                          | `MissingQuotaDaysError`  | Resource A is complete, Resource B is missing — whole invoice fails     |
+
+### Category F4: Expected Non-Failures (force mode)
+
+**Purpose**: Verify that `force=True` does NOT fail for missing data, but correctly records metadata. These are **not** failure tests — they verify that force mode produces a valid (but incomplete) invoice.
+
+Scenarios:
+
+| ID   | Scenario                                           | Flags                                      | Expected Result                                                |
+|------|----------------------------------------------------|--------------------------------------------|----------------------------------------------------------------|
+| F4-1 | Missing days with `force=True`                     | `force=True`                               | Invoice created, `metadata.force_used=True`, missing days recorded |
+| F4-2 | `force=True` + `autofill_missing_days=True`        | both                                       | Autofill fills what it can, force covers the rest              |
+| F4-3 | Autofill succeeds for all days                     | `autofill_missing_days=True`               | Invoice created, `metadata.autofill_used=True`, no errors      |
+
+### Failure test assertions
+
+Every failure test must verify:
+
+1. The correct **exception type** is raised
+2. The exception contains **useful context** (e.g., which resource, which days are missing)
+3. **No invoice is persisted** — `Invoice.objects.count()` should remain unchanged
+4. **No daily costs or lines are persisted** — the transaction must roll back cleanly
+
+```python
+# Example failure test pattern
+def test_missing_price_fails(self, billing_account, storage_hotel):
+    # Setup: quota exists but no price covers the billing period
+    StorageHotelDailyQuota.objects.create(
+        storage_hotel=storage_hotel,
+        date=date(2026, 1, 1),
+        quota_raw=10_000_000_000,
+    )
+
+    invoice_count_before = Invoice.objects.count()
+
+    with pytest.raises(MissingPriceError):
+        generate_invoice(
+            billing_account_id=billing_account.pk,
+            period_start=date(2026, 1, 1),
+            period_end=date(2026, 1, 1),
+        )
+
+    # Verify nothing was persisted
+    assert Invoice.objects.count() == invoice_count_before
+    assert InvoiceDailyCost.objects.count() == 0
+    assert InvoiceLine.objects.count() == 0
+```
+
+---
+
 ## Hand Calculation Format
 
 Every test scenario that asserts a total must include a hand calculation. Use this table format:
@@ -226,3 +323,12 @@ When adding a new billable resource type, create a new `docs/INVOICE_TOTAL_TESTS
 - [ ] Verify all three layers: daily costs, line totals, invoice total
 - [ ] Verify invariant: sum of daily costs ≈ line total (within rounding)
 - [ ] Verify invariant: invoice total = exact sum of rounded line totals
+- [ ] Invalid date range rejected (`period_start > period_end`)
+- [ ] No billable resources rejected
+- [ ] Missing price for a day raises `MissingPriceError`
+- [ ] Price gap between periods raises `MissingPriceError`
+- [ ] Missing quota day raises `MissingQuotaDaysError` (default mode)
+- [ ] Autofill with no prior quota raises `MissingQuotaDaysError`
+- [ ] Multi-resource partial missing data fails the whole invoice
+- [ ] Force mode succeeds with metadata for missing days
+- [ ] No invoice/lines/daily costs persisted on failure
