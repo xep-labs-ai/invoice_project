@@ -6,3 +6,5 @@ __pycache__/
 .coverage
 db.sqlite3
 .env
+.claude/logs/
+.claude/cache/
