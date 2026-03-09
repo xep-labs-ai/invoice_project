@@ -23,7 +23,7 @@ class BillingAccountViewSet(viewsets.ModelViewSet):
 
 
 class StorageHotelViewSet(viewsets.ModelViewSet):
-    queryset = StorageHotel.objects.all()
+    queryset = StorageHotel.objects.all().order_by("id")
     serializer_class = StorageHotelSerializer
     http_method_names = ["get", "post", "patch", "head", "options"]
     filterset_fields = ["billing_account", "status", "filesystem_identifier"]

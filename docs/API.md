@@ -27,6 +27,42 @@ This keeps the API readable while avoiding forced CRUD patterns for billing work
 
 ---
 
+## API Documentation Endpoints
+
+Interactive API documentation is available without authentication at three endpoints:
+
+### OpenAPI Schema
+
+`GET /api/schema/`
+
+Returns the full OpenAPI 3.0 schema in YAML format. This is the machine-readable specification for all endpoints, parameters, and response shapes.
+
+### Swagger UI
+
+`GET /api/docs/`
+
+Interactive API explorer with built-in request testing. Allows browsing endpoints, viewing request/response examples, and executing test calls.
+
+### Redoc
+
+`GET /api/redoc/`
+
+Alternative documentation UI with a focus on readability and organization. Useful for reviewing the complete API contract in a browsable format.
+
+### Implementation
+
+The documentation is generated automatically from the API code using `drf-spectacular`. The UI assets are bundled locally (sidecar approach), with no external CDN dependencies.
+
+For production deployment, run:
+
+```bash
+python manage.py collectstatic
+```
+
+This copies sidecar UI assets to the static directory for serving.
+
+---
+
 ## Common Response Principles
 
 ### Success
@@ -118,11 +154,13 @@ Note:
 
 `GET /storage-hotels/`
 
-Recommended filters:
+Filters:
 
-- `billing_account_id`
-- `status`
-- `filesystem_identifier`
+- `billing_account`: filter by billing account ID
+- `status`: filter by resource status (unassigned, active, retired)
+- `filesystem_identifier`: filter by filesystem identifier
+
+Example: `?billing_account=1&status=active`
 
 ### Retrieve
 
@@ -139,6 +177,20 @@ Recommended mutable fields:
 - `quota_unit`
 - `status`
 - `deleted_at`
+
+### Quota History
+
+`GET /storage-hotels/{id}/quota-history`
+
+Returns paginated daily quota snapshots for the storage hotel.
+
+Filters:
+
+- `date`: exact date or date range (use `__gte` and `__lte`)
+
+Example: `?date__gte=2026-01-01&date__lte=2026-01-31`
+
+Returns `404` if storage hotel does not exist.
 
 ---
 
@@ -267,6 +319,23 @@ Allowed only for draft invoices.
 
 Allowed only for draft invoices.
 
+### List invoices
+
+`GET /invoices/`
+
+Returns paginated lightweight invoice summaries (without nested line items).
+
+Filters:
+
+- `billing_account`: filter by billing account ID
+- `status`: filter by invoice status (draft, finalized)
+- `period_start`: filter by period start date (use `__gte` and `__lte`)
+- `period_end`: filter by period end date (use `__gte` and `__lte`)
+
+Example: `?billing_account=1&status=draft&period_start__gte=2026-01-01`
+
+Ordered by `-created_at` (newest first).
+
 ### Retrieve invoice
 
 `GET /invoices/{id}`
@@ -294,12 +363,21 @@ Purpose:
 
 For list endpoints, use DRF pagination.
 
-Recommended filters:
+Filtering is provided by `django-filter` with the following convention:
+
+- exact match: `?field=value`
+- greater than or equal: `?field__gte=value`
+- less than or equal: `?field__lte=value`
+- exact date or datetime: `?field=value`
+
+Example: `?billing_account=1&status=draft&period_start__gte=2026-01-01`
+
+Recommended filters by endpoint:
 
 - `billing-accounts`: name, org identifier
-- `storage-hotels`: billing account, status
-- `invoices`: billing account, status, period start/end
-- `price rows`: resource type, date overlap
+- `storage-hotels`: billing_account, status, filesystem_identifier
+- `invoices`: billing_account, status, period_start, period_end
+- `price rows`: resource_type, effective_from, effective_to
 
 For large list endpoints, return paginated responses consistently.
 
@@ -317,6 +395,7 @@ POST   /storage-hotels/
 GET    /storage-hotels/
 GET    /storage-hotels/{id}/
 PATCH  /storage-hotels/{id}/
+GET    /storage-hotels/{id}/quota-history
 
 POST   /storage-hotels/{id}/quota
 
@@ -328,6 +407,7 @@ POST   /price-lists/{id}/resource-prices
 GET    /price-lists/{id}/resource-prices
 
 POST   /invoices/generate
+GET    /invoices/
 POST   /invoices/{id}/recalculate
 POST   /invoices/{id}/finalize
 GET    /invoices/{id}
@@ -340,7 +420,6 @@ GET    /invoices/{id}/daily-breakdown
 
 Possible future endpoints:
 
-- `GET /storage-hotels/{id}/quota-history`
 - `GET /billing-accounts/{id}/invoices`
 - `POST /invoices/{id}/export-json`
 - `POST /resources/{type}/{id}/retire`

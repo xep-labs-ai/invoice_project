@@ -1,14 +1,32 @@
+import django_filters
 from rest_framework import status
-from rest_framework.generics import get_object_or_404
+from rest_framework.generics import ListAPIView, get_object_or_404
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.billing.models import StorageHotel
-from apps.ingest.api.serializers import QuotaIngestionSerializer
+from apps.billing.models import StorageHotel, StorageHotelDailyQuota
+from apps.ingest.api.serializers import QuotaIngestionSerializer, StorageHotelDailyQuotaSerializer
 from apps.ingest.services.ingest_quota import (
     DuplicateQuotaError,
     ingest_storage_hotel_quota,
 )
+
+
+class QuotaDailyFilter(django_filters.FilterSet):
+    class Meta:
+        model = StorageHotelDailyQuota
+        fields = {
+            "date": ["exact", "gte", "lte"],
+        }
+
+
+class QuotaHistoryView(ListAPIView):
+    serializer_class = StorageHotelDailyQuotaSerializer
+    filterset_class = QuotaDailyFilter
+
+    def get_queryset(self):
+        storage_hotel = get_object_or_404(StorageHotel, pk=self.kwargs["storage_hotel_pk"])
+        return StorageHotelDailyQuota.objects.filter(storage_hotel=storage_hotel).order_by("date")
 
 
 class QuotaIngestionView(APIView):

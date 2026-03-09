@@ -123,6 +123,25 @@ class InvoiceSerializer(serializers.ModelSerializer):
         ]
 
 
+class InvoiceListSerializer(serializers.ModelSerializer):
+    total_amount_nok = serializers.DecimalField(source="total", max_digits=20, decimal_places=2)
+
+    class Meta:
+        model = Invoice
+        fields = [
+            "id",
+            "invoice_number",
+            "billing_account",
+            "period_start",
+            "period_end",
+            "total_amount_nok",
+            "currency",
+            "status",
+            "finalized_at",
+            "created_at",
+        ]
+
+
 class GenerateInvoiceSerializer(serializers.Serializer):
     billing_account_id = serializers.IntegerField()
     period_start = serializers.DateField()

@@ -1,3 +1,7 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "invoice-project"
 version = "0.1.0"
@@ -5,8 +9,14 @@ requires-python = ">=3.12"
 dependencies = [
     "django>=5.0",
     "djangorestframework>=3.15",
+    "django-filter>=24.0",
+    "drf-spectacular[sidecar]>=0.27",
     "psycopg2-binary>=2.9",
 ]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["apps*", "config*"]
 
 [tool.pytest.ini_options]
 DJANGO_SETTINGS_MODULE = "config.settings"

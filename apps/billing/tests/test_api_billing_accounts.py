@@ -5,7 +5,7 @@ from datetime import date
 from django.urls import reverse
 from rest_framework.test import APIClient
 
-from apps.billing.models import BillingAccount, PriceList, ResourcePrice
+from apps.billing.models import BillingAccount, PriceList, ResourcePrice, StorageHotel
 
 
 @pytest.fixture
@@ -50,6 +50,55 @@ class TestBillingAccountAPI:
         response = api_client.patch(url, {"name": "Updated"}, format="json")
         assert response.status_code == 200
         assert response.data["name"] == "Updated"
+
+
+class TestStorageHotelFilterAPI:
+    def test_filter_by_billing_account(self, api_client, price_list):
+        account_a = BillingAccount.objects.create(name="Account A", org_identifier="A-1", price_list=price_list)
+        account_b = BillingAccount.objects.create(name="Account B", org_identifier="B-1", price_list=price_list)
+        StorageHotel.objects.create(
+            name="hotel-a",
+            filesystem_identifier="fs-a",
+            quota_unit=StorageHotel.QuotaUnit.KB,
+            billing_account=account_a,
+            status=StorageHotel.ResourceStatus.ACTIVE,
+        )
+        StorageHotel.objects.create(
+            name="hotel-b",
+            filesystem_identifier="fs-b",
+            quota_unit=StorageHotel.QuotaUnit.KB,
+            billing_account=account_b,
+            status=StorageHotel.ResourceStatus.ACTIVE,
+        )
+
+        url = reverse("storagehotel-list")
+        response = api_client.get(url, {"billing_account": account_a.pk})
+        assert response.status_code == 200
+        assert response.data["count"] == 1
+        assert response.data["results"][0]["name"] == "hotel-a"
+
+    def test_filter_by_status(self, api_client, price_list):
+        account = BillingAccount.objects.create(name="Account A", org_identifier="A-1", price_list=price_list)
+        StorageHotel.objects.create(
+            name="hotel-active",
+            filesystem_identifier="fs-active",
+            quota_unit=StorageHotel.QuotaUnit.KB,
+            billing_account=account,
+            status=StorageHotel.ResourceStatus.ACTIVE,
+        )
+        StorageHotel.objects.create(
+            name="hotel-retired",
+            filesystem_identifier="fs-retired",
+            quota_unit=StorageHotel.QuotaUnit.KB,
+            billing_account=account,
+            status=StorageHotel.ResourceStatus.RETIRED,
+        )
+
+        url = reverse("storagehotel-list")
+        response = api_client.get(url, {"status": "active"})
+        assert response.status_code == 200
+        assert response.data["count"] == 1
+        assert response.data["results"][0]["name"] == "hotel-active"
 
 
 class TestResourcePriceAPI:

@@ -6,6 +6,7 @@ from apps.billing.api.invoice_views import (
     GenerateInvoiceView,
     InvoiceDailyBreakdownView,
     InvoiceDetailView,
+    InvoiceListView,
     RecalculateInvoiceView,
 )
 from apps.billing.api.views import (
@@ -26,6 +27,7 @@ urlpatterns = router.urls + [
         ResourcePriceViewSet.as_view({"get": "list", "post": "create"}),
         name="resource-price-list",
     ),
+    path("invoices/", InvoiceListView.as_view(), name="invoice-list"),
     path("invoices/generate", GenerateInvoiceView.as_view(), name="invoice-generate"),
     path("invoices/<int:pk>", InvoiceDetailView.as_view(), name="invoice-detail"),
     path("invoices/<int:pk>/daily-breakdown", InvoiceDailyBreakdownView.as_view(), name="invoice-daily-breakdown"),

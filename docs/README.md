@@ -31,6 +31,8 @@ These documents provide additional guidance but are not the primary domain sourc
 - `docs/DEVELOPER_TOOLING.md`
 - `docs/FRONTEND_PLAN.md`
 
+Note: For interactive API exploration, see the **API Documentation Endpoints** section in `docs/API.md` for access to Swagger UI, Redoc, and the OpenAPI schema (available at `/api/docs/`, `/api/redoc/`, and `/api/schema/` respectively).
+
 ## Invoice Test Reference Documents
 
 These documents help define and validate invoice test scenarios:
@@ -118,22 +120,3 @@ Read:
 
 - `docs/DEVELOPMENT_ENVIRONMENT.md`
 - `docs/DEVELOPER_TOOLING.md`
-
----
-
-# Purpose
-
-These documents exist to make implementation more consistent by defining:
-
-- domain language
-- architecture boundaries
-- resource lifecycle
-- billing math
-- data model
-- API contracts
-- invoice workflow
-- testing expectations
-- coding constraints
-- development workflow
-
-If implementation conflicts with the source-of-truth documents, clarify the conflict before proceeding.

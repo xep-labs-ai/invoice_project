@@ -1,11 +1,13 @@
+import django_filters
 from rest_framework import status
-from rest_framework.generics import get_object_or_404
+from rest_framework.generics import ListAPIView, get_object_or_404
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.billing.api.serializers import (
     GenerateInvoiceSerializer,
     InvoiceDailyCostSerializer,
+    InvoiceListSerializer,
     InvoiceSerializer,
 )
 from apps.billing.models import Invoice, InvoiceDailyCost
@@ -17,6 +19,23 @@ from apps.billing.services.generate_invoice import (
 )
 from apps.billing.services.generate_invoice import generate_invoice
 from apps.billing.services.recalculate_invoice import RecalculationError, recalculate_invoice
+
+
+class InvoiceFilter(django_filters.FilterSet):
+    class Meta:
+        model = Invoice
+        fields = {
+            "billing_account": ["exact"],
+            "status": ["exact"],
+            "period_start": ["exact", "gte", "lte"],
+            "period_end": ["exact", "gte", "lte"],
+        }
+
+
+class InvoiceListView(ListAPIView):
+    queryset = Invoice.objects.all().order_by("-created_at")
+    serializer_class = InvoiceListSerializer
+    filterset_class = InvoiceFilter
 
 
 class GenerateInvoiceView(APIView):

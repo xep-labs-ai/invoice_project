@@ -67,6 +67,180 @@ def quota_day1(storage_hotel):
     )
 
 
+@pytest.fixture
+def second_billing_account(db, price_list):
+    return BillingAccount.objects.create(
+        name="Second Account",
+        org_identifier="TEST-002",
+        price_list=price_list,
+    )
+
+
+class TestInvoiceListAPI:
+    def test_list_invoices_empty(self, api_client, db):
+        url = reverse("invoice-list")
+        response = api_client.get(url)
+        assert response.status_code == 200
+        assert response.data["count"] == 0
+        assert response.data["results"] == []
+
+    def test_list_invoices_returns_all(self, api_client, billing_account, storage_hotel, standard_price, quota_day1):
+        gen_url = reverse("invoice-generate")
+        api_client.post(
+            gen_url,
+            {
+                "billing_account_id": billing_account.pk,
+                "period_start": "2026-01-01",
+                "period_end": "2026-01-01",
+            },
+            format="json",
+        )
+        api_client.post(
+            gen_url,
+            {
+                "billing_account_id": billing_account.pk,
+                "period_start": "2026-01-01",
+                "period_end": "2026-01-01",
+                "force": True,
+            },
+            format="json",
+        )
+        url = reverse("invoice-list")
+        response = api_client.get(url)
+        assert response.status_code == 200
+        assert response.data["count"] == 2
+
+    def test_list_invoices_no_nested_lines(self, api_client, billing_account, storage_hotel, standard_price, quota_day1):
+        gen_url = reverse("invoice-generate")
+        api_client.post(
+            gen_url,
+            {
+                "billing_account_id": billing_account.pk,
+                "period_start": "2026-01-01",
+                "period_end": "2026-01-01",
+            },
+            format="json",
+        )
+        url = reverse("invoice-list")
+        response = api_client.get(url)
+        assert response.status_code == 200
+        assert len(response.data["results"]) == 1
+        assert "lines" not in response.data["results"][0]
+
+    def test_list_invoices_contains_expected_fields(self, api_client, billing_account, storage_hotel, standard_price, quota_day1):
+        gen_url = reverse("invoice-generate")
+        api_client.post(
+            gen_url,
+            {
+                "billing_account_id": billing_account.pk,
+                "period_start": "2026-01-01",
+                "period_end": "2026-01-01",
+            },
+            format="json",
+        )
+        url = reverse("invoice-list")
+        response = api_client.get(url)
+        result = response.data["results"][0]
+        expected_fields = {"id", "invoice_number", "billing_account", "period_start", "period_end", "total_amount_nok", "currency", "status", "finalized_at", "created_at"}
+        assert expected_fields.issubset(set(result.keys()))
+
+    def test_filter_by_billing_account(self, api_client, billing_account, second_billing_account, storage_hotel, standard_price, quota_day1):
+        gen_url = reverse("invoice-generate")
+        api_client.post(
+            gen_url,
+            {
+                "billing_account_id": billing_account.pk,
+                "period_start": "2026-01-01",
+                "period_end": "2026-01-01",
+            },
+            format="json",
+        )
+        # Create invoice for second account (no resources, so generate via direct model creation)
+        Invoice.objects.create(
+            billing_account=second_billing_account,
+            period_start="2026-02-01",
+            period_end="2026-02-28",
+        )
+        url = reverse("invoice-list")
+        response = api_client.get(url, {"billing_account": billing_account.pk})
+        assert response.status_code == 200
+        assert response.data["count"] == 1
+        assert response.data["results"][0]["billing_account"] == billing_account.pk
+
+    def test_filter_by_status(self, api_client, billing_account, storage_hotel, standard_price, quota_day1):
+        gen_url = reverse("invoice-generate")
+        gen_resp = api_client.post(
+            gen_url,
+            {
+                "billing_account_id": billing_account.pk,
+                "period_start": "2026-01-01",
+                "period_end": "2026-01-01",
+            },
+            format="json",
+        )
+        invoice_id = gen_resp.data["id"]
+
+        # Finalize it
+        api_client.post(reverse("invoice-finalize", kwargs={"pk": invoice_id}), format="json")
+
+        # Create a second draft invoice via direct model creation
+        Invoice.objects.create(
+            billing_account=billing_account,
+            period_start="2026-02-01",
+            period_end="2026-02-28",
+        )
+
+        url = reverse("invoice-list")
+        draft_resp = api_client.get(url, {"status": "draft"})
+        assert draft_resp.status_code == 200
+        assert draft_resp.data["count"] == 1
+        assert draft_resp.data["results"][0]["status"] == "draft"
+
+        finalized_resp = api_client.get(url, {"status": "finalized"})
+        assert finalized_resp.status_code == 200
+        assert finalized_resp.data["count"] == 1
+        assert finalized_resp.data["results"][0]["status"] == "finalized"
+
+    def test_filter_by_period_start_range(self, api_client, billing_account):
+        Invoice.objects.create(billing_account=billing_account, period_start="2026-01-01", period_end="2026-01-31")
+        Invoice.objects.create(billing_account=billing_account, period_start="2026-02-01", period_end="2026-02-28")
+        Invoice.objects.create(billing_account=billing_account, period_start="2026-03-01", period_end="2026-03-31")
+
+        url = reverse("invoice-list")
+        resp = api_client.get(url, {"period_start__gte": "2026-02-01", "period_start__lte": "2026-02-28"})
+        assert resp.status_code == 200
+        assert resp.data["count"] == 1
+        assert resp.data["results"][0]["period_start"] == "2026-02-01"
+
+    def test_filter_by_period_end_range(self, api_client, billing_account):
+        Invoice.objects.create(billing_account=billing_account, period_start="2026-01-01", period_end="2026-01-31")
+        Invoice.objects.create(billing_account=billing_account, period_start="2026-02-01", period_end="2026-02-28")
+        Invoice.objects.create(billing_account=billing_account, period_start="2026-03-01", period_end="2026-03-31")
+
+        url = reverse("invoice-list")
+        resp = api_client.get(url, {"period_end__gte": "2026-02-01", "period_end__lte": "2026-02-28"})
+        assert resp.status_code == 200
+        assert resp.data["count"] == 1
+        assert resp.data["results"][0]["period_end"] == "2026-02-28"
+
+    def test_combined_filters(self, api_client, billing_account, second_billing_account):
+        Invoice.objects.create(billing_account=billing_account, period_start="2026-01-01", period_end="2026-01-31")
+        Invoice.objects.create(
+            billing_account=billing_account,
+            period_start="2026-02-01",
+            period_end="2026-02-28",
+            status=Invoice.InvoiceStatus.FINALIZED,
+        )
+        Invoice.objects.create(billing_account=second_billing_account, period_start="2026-01-01", period_end="2026-01-31")
+
+        url = reverse("invoice-list")
+        resp = api_client.get(url, {"billing_account": billing_account.pk, "status": "draft"})
+        assert resp.status_code == 200
+        assert resp.data["count"] == 1
+        assert resp.data["results"][0]["billing_account"] == billing_account.pk
+        assert resp.data["results"][0]["status"] == "draft"
+
+
 class TestGenerateInvoiceAPI:
     def test_generate_success(self, api_client, billing_account, storage_hotel, standard_price, quota_day1):
         url = reverse("invoice-generate")
