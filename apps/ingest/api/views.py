@@ -1,23 +1,16 @@
-import django_filters
+from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import status
 from rest_framework.generics import ListAPIView, get_object_or_404
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.billing.models import StorageHotel, StorageHotelDailyQuota
+from apps.ingest.api.filters import QuotaDailyFilter
 from apps.ingest.api.serializers import QuotaIngestionSerializer, StorageHotelDailyQuotaSerializer
 from apps.ingest.services.ingest_quota import (
     DuplicateQuotaError,
     ingest_storage_hotel_quota,
 )
-
-
-class QuotaDailyFilter(django_filters.FilterSet):
-    class Meta:
-        model = StorageHotelDailyQuota
-        fields = {
-            "date": ["exact", "gte", "lte"],
-        }
 
 
 class QuotaHistoryView(ListAPIView):
@@ -30,6 +23,13 @@ class QuotaHistoryView(ListAPIView):
 
 
 class QuotaIngestionView(APIView):
+    @extend_schema(
+        request=QuotaIngestionSerializer,
+        responses={
+            201: StorageHotelDailyQuotaSerializer,
+            409: OpenApiResponse(description="Duplicate quota snapshot for this storage hotel and date"),
+        },
+    )
     def post(self, request, storage_hotel_pk):
         storage_hotel = get_object_or_404(StorageHotel, pk=storage_hotel_pk)
         serializer = QuotaIngestionSerializer(data=request.data)
@@ -52,12 +52,5 @@ class QuotaIngestionView(APIView):
                 status=status.HTTP_409_CONFLICT,
             )
 
-        return Response(
-            {
-                "id": daily_quota.pk,
-                "storage_hotel_id": storage_hotel.pk,
-                "date": str(daily_quota.date),
-                "quota_raw": daily_quota.quota_raw,
-            },
-            status=status.HTTP_201_CREATED,
-        )
+        response_serializer = StorageHotelDailyQuotaSerializer(daily_quota)
+        return Response(response_serializer.data, status=status.HTTP_201_CREATED)

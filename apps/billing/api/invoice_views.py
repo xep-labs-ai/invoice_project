@@ -1,14 +1,17 @@
-import django_filters
+from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import status
 from rest_framework.generics import ListAPIView, get_object_or_404
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.billing.api.filters import InvoiceFilter
 from apps.billing.api.serializers import (
     GenerateInvoiceSerializer,
     InvoiceDailyCostSerializer,
     InvoiceListSerializer,
     InvoiceSerializer,
+    RecalculateInvoiceSerializer,
 )
 from apps.billing.models import Invoice, InvoiceDailyCost
 from apps.billing.services.finalize_invoice import FinalizationError, finalize_invoice
@@ -21,17 +24,6 @@ from apps.billing.services.generate_invoice import generate_invoice
 from apps.billing.services.recalculate_invoice import RecalculationError, recalculate_invoice
 
 
-class InvoiceFilter(django_filters.FilterSet):
-    class Meta:
-        model = Invoice
-        fields = {
-            "billing_account": ["exact"],
-            "status": ["exact"],
-            "period_start": ["exact", "gte", "lte"],
-            "period_end": ["exact", "gte", "lte"],
-        }
-
-
 class InvoiceListView(ListAPIView):
     queryset = Invoice.objects.all().order_by("-created_at")
     serializer_class = InvoiceListSerializer
@@ -39,6 +31,13 @@ class InvoiceListView(ListAPIView):
 
 
 class GenerateInvoiceView(APIView):
+    @extend_schema(
+        request=GenerateInvoiceSerializer,
+        responses={
+            201: InvoiceSerializer,
+            422: OpenApiResponse(description="Missing quota data, missing price, or generation error"),
+        },
+    )
     def post(self, request):
         serializer = GenerateInvoiceSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -85,26 +84,43 @@ class GenerateInvoiceView(APIView):
 
 
 class InvoiceDetailView(APIView):
+    @extend_schema(responses={200: InvoiceSerializer})
     def get(self, request, pk):
         invoice = get_object_or_404(Invoice.objects.prefetch_related("lines"), pk=pk)
         return Response(InvoiceSerializer(invoice).data)
 
 
-class InvoiceDailyBreakdownView(APIView):
-    def get(self, request, pk):
-        invoice = get_object_or_404(Invoice, pk=pk)
-        daily_costs = InvoiceDailyCost.objects.filter(invoice=invoice).order_by("resource_id", "date")
-        serializer = InvoiceDailyCostSerializer(daily_costs, many=True)
-        return Response(serializer.data)
+class InvoiceDailyBreakdownView(ListAPIView):
+    serializer_class = InvoiceDailyCostSerializer
+    pagination_class = PageNumberPagination
+
+    def get_queryset(self):
+        invoice = get_object_or_404(Invoice, pk=self.kwargs["pk"])
+        return InvoiceDailyCost.objects.filter(invoice=invoice).order_by("resource_id", "date")
+
+    @extend_schema(responses={200: InvoiceDailyCostSerializer(many=True)})
+    def get(self, request, *args, **kwargs):
+        return super().get(request, *args, **kwargs)
 
 
 class RecalculateInvoiceView(APIView):
+    @extend_schema(
+        request=RecalculateInvoiceSerializer,
+        responses={
+            200: InvoiceSerializer,
+            422: OpenApiResponse(description="Recalculation error or missing quota data"),
+        },
+    )
     def post(self, request, pk):
+        serializer = RecalculateInvoiceSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
         try:
             invoice = recalculate_invoice(
                 invoice_id=pk,
-                force=request.data.get("force", False),
-                autofill_missing_days=request.data.get("autofill_missing_days", False),
+                force=data.get("force", False),
+                autofill_missing_days=data.get("autofill_missing_days", False),
             )
         except RecalculationError as e:
             return Response(
@@ -130,6 +146,12 @@ class RecalculateInvoiceView(APIView):
 
 
 class FinalizeInvoiceView(APIView):
+    @extend_schema(
+        responses={
+            200: InvoiceSerializer,
+            422: OpenApiResponse(description="Finalization error"),
+        },
+    )
     def post(self, request, pk):
         try:
             invoice = finalize_invoice(invoice_id=pk)

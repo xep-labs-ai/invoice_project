@@ -269,15 +269,27 @@ apps/
     services/
     selectors/
     api/
+      serializers.py
+      views.py
+      filters.py
+      urls.py
+      schema.py
     tests/
   ingest/
     models/
     services/
     api/
+      serializers.py
+      views.py
+      filters.py
+      urls.py
+      schema.py
     tests/
 docs/
   PRP/
 ```
+
+Each `api/` package follows this standard layout. See `docs/API.md` for the full convention.
 
 If you prefer a flatter structure, keep it simple, but still separate:
 

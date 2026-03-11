@@ -75,7 +75,20 @@ Examples:
 
 ---
 
-## 4. Invariant tests
+## 4. API convention tests
+
+Cover the structural and contractual rules all endpoints must follow:
+
+- trailing slashes on all URL paths
+- list endpoints return paginated response shape (`count`, `results`)
+- filtering parameters are accepted and applied correctly
+- custom workflow endpoints respond with the expected serializer shape
+
+These tests live in `test_api_conventions.py` and ensure API contract stability independent of business logic.
+
+---
+
+## 5. Invariant tests
 
 Use focused tests to prove system guarantees.
 
@@ -190,6 +203,7 @@ apps/billing/tests/
   test_services_finalize_invoice.py
   test_api_invoices.py
   test_api_billing_accounts.py
+  test_api_conventions.py
 
 apps/ingest/tests/
   test_services_ingest_quota.py

@@ -320,8 +320,8 @@ class TestInvoiceDetailAPI:
         url = reverse("invoice-daily-breakdown", kwargs={"pk": invoice_id})
         response = api_client.get(url)
         assert response.status_code == 200
-        assert len(response.data) == 1
-        assert response.data[0]["date"] == "2026-01-01"
+        assert response.data["count"] == 1
+        assert response.data["results"][0]["date"] == "2026-01-01"
 
 
 class TestFinalizeInvoiceAPI:

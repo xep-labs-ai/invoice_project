@@ -153,3 +153,8 @@ class GenerateInvoiceSerializer(serializers.Serializer):
         if data["period_start"] > data["period_end"]:
             raise serializers.ValidationError("period_start must be <= period_end")
         return data
+
+
+class RecalculateInvoiceSerializer(serializers.Serializer):
+    force = serializers.BooleanField(default=False)
+    autofill_missing_days = serializers.BooleanField(default=False)
